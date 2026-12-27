@@ -1,0 +1,16 @@
+cast_entity: media_player.example_cast
+tv_power: true
+wake_button: button.example_wake
+outlet_entity: switch.example_tv_outlet
+purifier:
+  entity: fan.example_purifier
+  fault_entity: binary_sensor.example_fault
+  temperature: sensor.example_temperature
+  humidity: sensor.example_humidity
+  pm25: sensor.example_particles
+  power: sensor.example_power
+energy:
+  - {name: Computer, entity: sensor.example_computer_power, desk: true}
+  - {name: Display, entity: sensor.example_display_power, desk: true}
+  - {name: TV, entity: sensor.example_tv_power}
+  - {name: Purifier, entity: sensor.example_power}

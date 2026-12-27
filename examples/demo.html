@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; connect-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'"
+  />
+  <title>HA Menubar Remote · 模拟设备</title>
+  <style>
+    body {
+      color: #222640;
+      background: #f0f2f7;
+      margin: 18px auto;
+      max-width: 390px;
+      font: 14px system-ui;
+    }
+    p,
+    output {
+      display: block;
+      margin: 15px;
+      text-align: center;
+    }
+    ha-icon {
+      font-size: 17px;
+    }
+  </style>
+  <p>模拟设备 · 所有按键仅在本页演示</p>
+  <home-remote></home-remote>
+  <output>等待操作</output>
+  <script type="module">
+    import '../card/remote.js';
+    customElements.define(
+      'ha-icon',
+      class extends HTMLElement {
+        connectedCallback() {
+          this.textContent = {
+            power: '⏻',
+            'power-socket': '⚡',
+            'dots-horizontal-circle-outline': '⋯',
+            'home-outline': '⌂',
+            'arrow-u-left-top': '↶',
+            'chevron-up': '⌃',
+            'chevron-down': '⌄',
+            'chevron-left': '‹',
+            'chevron-right': '›',
+            'volume-plus': '＋',
+            'volume-minus': '−',
+            'volume-mute': '×',
+          }[this.getAttribute('icon').slice(4)];
+        }
+      },
+    );
+    const card = document.querySelector('home-remote');
+    const channels = ['新闻', '科普', '自然', '音乐', '电影', '体育', '生活', '戏剧', '动画'].map(
+      (name, i) => ({ name, id: String(i + 1), station: name + '台' }),
+    );
+    const cfg = {
+      entity: 'media_player.demo',
+      tv_power: true,
+      outlet_entity: 'switch.demo',
+      channels,
+      apps: [{ name: '示例播放器', source: 'Demo' }],
+      energy: [
+        { name: '电脑', entity: 'sensor.demo_computer', desk: true },
+        { name: '显示器', entity: 'sensor.demo_display', desk: true },
+        { name: '电视', entity: 'sensor.demo_tv' },
+        { name: '净化器', entity: 'sensor.demo_watts' },
+        { name: '空调', entity: 'sensor.demo_ac' },
+      ],
+      purifier: {
+        entity: 'fan.demo',
+        pm25: 'sensor.demo_pm',
+        power: 'sensor.demo_watts',
+        temperature: 'sensor.demo_temp',
+        humidity: 'sensor.demo_humidity',
+      },
+    };
+    const device = (state, attributes = {}) => ({ state, attributes });
+    const states = {
+      [cfg.entity]: device('on', {
+        friendly_name: '示例电视',
+        source: 'Live TV',
+        media_title: '自然台',
+        volume_level: 0.18,
+      }),
+      'switch.demo': device('on'),
+      'fan.demo': device('on', {
+        preset_modes: ['auto', 'manual'],
+        preset_mode: 'auto',
+        supported_features: 1,
+      }),
+      'sensor.demo_pm': device('8'),
+      'sensor.demo_computer': device('48', { unit_of_measurement: 'W' }),
+      'sensor.demo_display': device('35', { unit_of_measurement: 'W' }),
+      'sensor.demo_tv': device('100', { unit_of_measurement: 'W' }),
+      'sensor.demo_watts': device('17', { unit_of_measurement: 'W' }),
+      'sensor.demo_ac': device('0.3', { unit_of_measurement: 'kW' }),
+      'sensor.demo_temp': device('23'),
+      'sensor.demo_humidity': device('45'),
+    };
+    const stamp = (offset) => {
+      const d = new Date(Date.now() + offset * 60000);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), 0].join(',');
+    };
+    const demo = {
+      states,
+      connected: true,
+      callWS: async ({ service_data: q }) => {
+        const channelName = states[cfg.entity].attributes.media_title;
+        const programList = ['蓝色星球上的一天', '远方的海岸'].map((programName, index) => ({
+          programName,
+          channelName,
+          localStartTime: stamp(30 * index - 10),
+          localEndTime: stamp(30 * index + 20),
+        }));
+        return {
+          response: {
+            [cfg.entity]:
+              q.command === 'tv/getChannelCurrentProgramInfo'
+                ? programList[0]
+                : { channel: { channelName }, programList },
+          },
+        };
+      },
+      callService: async (domain, service, data, target) => {
+        const id = target?.entity_id ?? data.entity_id,
+          old = states[id],
+          attrs = { ...old.attributes };
+        let state = old.state;
+        if (service === 'turn_on') state = 'on';
+        if (service === 'turn_off') state = 'off';
+        if (service === 'select_source') attrs.source = data.source;
+        if (service === 'play_media') {
+          attrs.source = 'Live TV';
+          attrs.media_title = channels.find((ch) => ch.id === data.media.media_content_id).station;
+        }
+        if (data.preset_mode) attrs.preset_mode = data.preset_mode;
+        if (data.percentage) {
+          attrs.preset_mode = 'manual';
+          attrs.percentage = data.percentage;
+        }
+        if (data.button === 'MUTE') attrs.is_volume_muted = !attrs.is_volume_muted;
+        if (['VOLUMEUP', 'VOLUMEDOWN'].includes(data.button))
+          attrs.volume_level = Math.min(
+            1,
+            Math.max(0, attrs.volume_level + (data.button === 'VOLUMEUP' ? 0.01 : -0.01)),
+          );
+        states[id] = device(state, attrs);
+        card.hass = demo;
+        document.querySelector('output').textContent =
+          '模拟指令 · ' + domain + '.' + service + ' ' + (data.button || '');
+      },
+    };
+    card.setConfig(cfg);
+    card.hass = demo;
+  </script>
+</html>

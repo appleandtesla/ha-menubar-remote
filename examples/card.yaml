@@ -1,0 +1,14 @@
+type: custom:home-remote
+entity: media_player.example_tv
+live_source: Live TV
+channels:
+  - name: 新闻
+    id: "001"
+    station: 新闻台
+  - name: 自然
+    id: "002"
+    station: 自然台
+apps:
+  - name: 示例播放器
+    source: Demo
+tv_power: false

@@ -1,0 +1,15 @@
+.DS_Store
+*.app/
+build/
+DerivedData/
+.env*
+*.local.*
+*.log
+*.zip
+*.pem
+*.key
+private/
+secrets.yaml
+configuration.yaml
+.storage/
+node_modules/
