@@ -1,6 +1,8 @@
 import { powerAction } from './power.js';
 import './program.js';
 import { dailyPeriod, readDaily } from './daily.js';
+import { powerWatts, readPowerHistory } from './history.js';
+import { PowerWave } from './wave.js';
 
 (() => {
   const KEY_ICONS = {
@@ -53,6 +55,7 @@ import { dailyPeriod, readDaily } from './daily.js';
       if (config.partial_date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(config.partial_date))
         throw new Error('安装日期配置无效');
       this.stopDaily();
+      this.stopWave();
       this.dailyCache = undefined;
       this.config = { ...config };
       this.purifier = undefined;
@@ -141,13 +144,16 @@ import { dailyPeriod, readDaily } from './daily.js';
       return 8;
     }
     connectedCallback() {
-      this.dailyVisibility ||= () => { if (this.page === 'energy') this.updateDaily(); };
+      this.dailyVisibility ||= () => {
+        if (this.page === 'energy') { this.updateDaily(); this.updateWave(); }
+      };
       document.addEventListener?.('visibilitychange', this.dailyVisibility);
       this.update();
     }
     disconnectedCallback() {
       document.removeEventListener?.('visibilitychange', this.dailyVisibility);
       this.stopDaily();
+      this.stopWave();
     }
     stopDaily() {
       clearTimeout(this.dailyTimer);
@@ -190,6 +196,8 @@ import { dailyPeriod, readDaily } from './daily.js';
       .power{gap:4px;padding:0 10px;min-height:38px;font-size:12px;border-radius:12px}
       .power[hidden]{display:none}
       .power ha-icon{--mdc-icon-size:17px;width:17px;height:17px}
+      .power ha-icon,.more ha-icon{display:grid;place-items:center;line-height:1}
+      .power span,.more span{line-height:18px}
       .power.lit ha-icon{color:var(--accent)}
       .power.locked{font-weight:500;color:var(--muted)}
       .grid button.selected,.volume button.selected{background:color-mix(in srgb, var(--accent) 12%,var(--surface));color:var(--accent)}
@@ -226,18 +234,15 @@ import { dailyPeriod, readDaily } from './daily.js';
       .more[hidden]{display:none}
       .outlet{width:100%;margin-top:15px;padding:0 12px}
       dialog>button:last-child{width:100%}
-      .total{padding:18px 18px 15px;border-radius:18px;background:var(--soft);margin:16px 0}
-      .total strong{display:block;font-size:32px;line-height:48px;letter-spacing:-1px}
       .caption,.reading{color:var(--muted);font-size:12px}
       .meter{margin:0 4px 17px}
       .meter-line{display:flex;align-items:center;justify-content:space-between;font-size:13px}
-      .meter b,.total,.desk{font-variant-numeric:tabular-nums;font-weight:550}
+      .meter b,.total,.desk{font-variant-numeric:tabular-nums}.meter b,.desk{font-weight:550}
       .bar{margin-top:8px;background:var(--line);height:6px;overflow:hidden;border-radius:6px}
       .bar i{display:block;background:var(--blue);height:100%;border-radius:6px}
       .desk{border-top:1px solid var(--line);padding:14px 4px;font-size:13px}
       `;
       style.textContent += `
-      .total{padding:12px 15px;margin:12px 0}.total strong{font-size:29px;line-height:38px}
       .meter{margin:0 4px 12px}.bar{margin-top:6px}.desk{padding:10px 4px}
       .daily{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 8px}
       .daily>div{padding:10px 12px;background:var(--soft);border-radius:14px}
@@ -245,6 +250,12 @@ import { dailyPeriod, readDaily } from './daily.js';
       .daily-note{font-size:11px;line-height:16px;color:var(--muted);margin:0 3px 16px}
       .daily strong{margin-top:3px}.daily>div{min-width:0}.daily>div:last-child strong{color:var(--blue)}
       .meter-line{gap:5px;flex-wrap:wrap}.daily strong{overflow-wrap:anywhere}
+      .energy+.bottom{display:none}
+      .wave-expanded~.meter{margin-bottom:7px}
+      .wave-expanded~.meter .bar{margin-top:4px;height:5px}
+      .wave-expanded~.desk{padding-block:7px}
+      .wave-expanded~.daily-note{margin-bottom:10px}
+      .wave-expanded~.daily>div{padding-block:8px}
       @media(max-width:310px){.daily{grid-template-columns:1fr}}
       `;
       const shell = this.el('div', 'shell');
@@ -292,7 +303,7 @@ import { dailyPeriod, readDaily } from './daily.js';
       this.more = this.button('更多', () => this.moreOptions(), 'more');
       const dots = this.el('ha-icon');
       dots.setAttribute('icon', 'mdi:dots-horizontal-circle-outline');
-      this.more.prepend(dots);
+      this.more.replaceChildren(dots, this.el('span', '', '更多'));
       bottom.append(this.feedback, this.more);
       shell.append(bottom);
       this.shadowRoot.append(style, shell);
@@ -300,9 +311,12 @@ import { dailyPeriod, readDaily } from './daily.js';
     }
     renderPage() {
       this.stopDaily();
+      this.stopWave();
+      this.wave = undefined;
       if (!this.body) return;
       for (const { button } of this.powerButtons) button.hidden = this.page !== 'tv';
       this.more.hidden = this.page !== 'tv' || !this.config.outlet_entity;
+      this.body.classList.toggle('energy', this.page === 'energy');
       this.body.replaceChildren();
       this.controls = [];
       this.program = null;
@@ -381,7 +395,9 @@ import { dailyPeriod, readDaily } from './daily.js';
         this.watts = this.el('strong');
         this.report = this.el('div', 'reading');
         this.desk = this.el('div', 'desk');
-        summary.append(this.el('div', 'caption', '已监测设备 · 实时功率'), this.watts, this.report);
+        this.powerCaption = this.el('div', 'caption');
+        summary.append(this.powerCaption, this.watts, this.report);
+        this.wave = new PowerWave(summary, () => this.updateMeters());
         this.body.append(summary);
         this.dailyIds = [...new Set(this.energy.map((item) => item.energy_entity).filter(Boolean))];
         this.dailyUsage = undefined;
@@ -458,33 +474,23 @@ import { dailyPeriod, readDaily } from './daily.js';
     }
     updateMeters() {
       const connected = this._hass.connected !== false && this._hass.connection?.connected !== false;
-      const values = this.meters.map(({ item }) => {
-        const state = this._hass.states[item.entity];
-        const unit = state?.attributes?.unit_of_measurement;
-        const n = Number(state?.state);
-        return connected &&
-          state?.state?.trim() &&
-          Number.isFinite(n) &&
-          n >= 0 &&
-          ['W', 'kW'].includes(unit)
-          ? n * (unit === 'kW' ? 1000 : 1)
-          : null;
-      });
+      const selected = connected && this.wave?.selection;
+      if (this.powerCaption) this.powerCaption.textContent = selected
+        ? '历史功率 · ' + selected.time : '已监测设备 · 实时功率';
+      const values = selected ? selected.values : this.meters.map(({ item }) =>
+        connected ? powerWatts(this._hass.states[item.entity]) : null);
       const valid = values.filter((n) => n !== null);
       const total = valid.reduce((a, b) => a + b, 0);
-      this.watts.textContent = valid.length ? total.toFixed(1) + ' W' : '—';
-      this.report.textContent =
-        valid.length +
-        ' / ' +
-        values.length +
-        ' 台有读数' +
-        (valid.length < values.length ? ' · 合计仅含在线设备' : ' · 不含未接入的电器');
+      const gap = selected && valid.length !== values.length;
+      this.watts.textContent = valid.length && !gap ? total.toFixed(1) + ' W' : '—';
+      this.report.textContent = gap ? '此时读数不完整' :
+        valid.length + ' / ' + values.length + (valid.length < values.length ? ' 台 · 仅含在线设备' : ' 台有读数');
       let desk = 0,
         missing = false;
       this.meters.forEach(({ item, val, fill }, i) => {
         const n = values[i],
-          share = total > 0 && n !== null ? (n / total) * 100 : 0;
-        val.textContent = n === null ? '暂无读数' : n.toFixed(1) + ' W  ·  ' + share.toFixed(0) + '%';
+          share = !gap && total > 0 && n !== null ? (n / total) * 100 : 0;
+        val.textContent = n === null ? '暂无读数' : n.toFixed(1) + ' W' + (gap ? '' : '  ·  ' + share.toFixed(0) + '%');
         fill.style.width = share + '%';
         if (item.desk) {
           if (n === null) missing = true;
@@ -492,6 +498,85 @@ import { dailyPeriod, readDaily } from './daily.js';
         }
       });
       this.desk.textContent = '电脑桌合计　' + (missing ? '读数不完整' : desk.toFixed(1) + ' W');
+    }
+    stopWave() {
+      clearTimeout(this.waveTimer);
+      this.waveTimer = undefined;
+      this.waveRequest = (this.waveRequest || 0) + 1;
+      this.waveLoading = false;
+      this.waveActive = false;
+      this.wavePoints = [];
+      this.waveTail = [];
+      this.waveValues = undefined;
+    }
+    waveTimeline(points, now) {
+      const start = now - 1800000;
+      const ordered = [...new Map(points.map(point => [point.at, point])).values()]
+        .filter(point => point.at <= now).sort((a, b) => a.at - b.at);
+      const prior = ordered.filter(point => point.at <= start).at(-1);
+      const visible = ordered.filter(point => point.at > start);
+      if (prior) visible.unshift({ ...prior, at: start });
+      if (visible.length && visible.at(-1).at < now) visible.push({ ...visible.at(-1), at: now });
+      return visible;
+    }
+    updateWave() {
+      if (!this.wave || !this._hass) return;
+      const active = this.page === 'energy' && this.isConnected &&
+        this._hass.connected !== false && this._hass.connection?.connected !== false &&
+        (typeof document === 'undefined' || document.visibilityState !== 'hidden');
+      if (!active) {
+        this.stopWave();
+        this.wave.update([], this._hass.config?.time_zone);
+        return;
+      }
+      const now = Date.now();
+      const zone = this._hass.config?.time_zone;
+      const ids = this.energy.map(item => item.entity);
+      const key = ids.join('|') + '|' + zone;
+      if (!this.waveActive || this.waveKey !== key) {
+        this.stopWave();
+        this.waveActive = true;
+        this.waveKey = key;
+        this.waveNext = now;
+      }
+      const values = ids.map(id => powerWatts(this._hass.states[id]));
+      const point = { at: now, values, watts: values.every(value => value !== null)
+        ? values.reduce((sum, value) => sum + value, 0) : null };
+      if (this.waveValues && values.some((value, i) => value !== this.waveValues[i])) {
+        this.wavePoints.push(point);
+        if (this.waveLoading) this.waveTail.push(point);
+        this.wavePoints = this.waveTimeline(this.wavePoints, now);
+        this.wave.update(this.wavePoints, zone);
+      }
+      this.waveValues = values;
+      if (this.waveLoading) return;
+      if (now < this.waveNext) {
+        if (this.waveTimer === undefined) {
+          this.waveTimer = setTimeout(() => {
+            this.waveTimer = undefined;
+            this.updateWave();
+          }, this.waveNext - now);
+        }
+        return;
+      }
+      clearTimeout(this.waveTimer);
+      const request = this.waveRequest = (this.waveRequest || 0) + 1;
+      this.waveLoading = true;
+      this.waveTail = [point];
+      this.waveNext = now + 60000;
+      const finish = points => {
+        if (request !== this.waveRequest) return;
+        clearTimeout(this.waveTimer);
+        this.waveTimer = undefined;
+        this.waveRequest++;
+        this.waveLoading = false;
+        const recorded = points?.some(point => point.watts !== null);
+        this.wavePoints = recorded ? this.waveTimeline([...points, ...this.waveTail], Date.now()) : [];
+        this.wave.update(this.wavePoints, zone);
+        this.updateWave();
+      };
+      this.waveTimer = setTimeout(() => finish(null), 15000);
+      readPowerHistory(this._hass, ids, now).then(finish, () => finish(null));
     }
     updateDaily() {
       if (!this.dailyUsage || !this._hass) return;
@@ -671,6 +756,7 @@ import { dailyPeriod, readDaily } from './daily.js';
         this.feedback.textContent = '';
         this.updateMeters();
         this.updateDaily();
+        this.updateWave();
         return;
       }
       if (this.program) this.program.hass = this._hass;

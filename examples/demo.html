@@ -108,6 +108,24 @@
     const demo = {
       states,
       connected: true,
+      callApi: async (method, path) => {
+        if (method !== 'GET' || !path.startsWith('history/period/')) throw Error('Unexpected demo request');
+        const query = new URL(path, location.href).searchParams;
+        const end = Date.parse(query.get('end_time'));
+        return query.get('filter_entity_id').split(',').map((id) => {
+          const { state, attributes } = states[id];
+          const readings = id === 'sensor.demo_ac'
+            ? [298, 265, 231, 227, 610, 139, 94, 252, 290, 275, 266, 270, 329, 397, 410, 380,
+                300, 282, 268, 260, 295, 340, 345, 310, 279, 298, 312, 306, 298, 296, 300]
+            : [Number(state)];
+          return readings.map((value, i) => ({
+            entity_id: id,
+            state: String(attributes.unit_of_measurement === 'kW' ? value / 1000 : value),
+            attributes,
+            last_changed: new Date(end - (30 - i) * 60000).toISOString(),
+          }));
+        });
+      },
       callWS: async ({ domain, service_data: q }) => {
         if (domain === 'recorder') {
           const readings = [0.45, 0.25, 0.7, 0.1, 2.5];

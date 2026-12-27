@@ -8,7 +8,7 @@ Click the house in your Mac menu bar to change the channel, check what plays nex
 | --- | --- |
 | TV · 电视 | Control an LG webOS TV, hold a direction or volume key to repeat, switch inputs and apps, and see the scheduled progress of a live show. |
 | Purifier · 净化器 | See PM2.5, watts, temperature and humidity. Select supported auto or manual presets and fan speeds while the fan is on. |
-| Energy · 能源 | See live watts, each device’s share, desk load, today’s kWh and estimated cost in yen. A missing sensor is flagged and excluded. |
+| Energy · 能源 | Explore the last 30 minutes of power, see live watts and device shares, and check desk load, today’s kWh and estimated cost in yen. |
 
 ## Try it without a TV
 
@@ -17,7 +17,7 @@ From this directory, run `python3 -m http.server 8080 --bind 127.0.0.1`. Open [t
 ## Add the card to Home Assistant
 
 1. Set up the LG webOS TV integration. Check the media player, source names and channel IDs in your installation. Guide support depends on the TV and the selected input.
-2. Copy all four files in [card](card/) together to `config/www/ha-menubar-remote/`. Add `/local/ha-menubar-remote/remote.js` as a JavaScript module in dashboard resources. Files in `www` may be accessible without signing in. Keep private configuration out of these files.
+2. Copy all files in [card](card/) together to `config/www/ha-menubar-remote/`. Add `/local/ha-menubar-remote/remote.js` as a JavaScript module in dashboard resources. Files in `www` may be accessible without signing in. Keep private configuration out of these files.
 3. Create a panel view with one manual card. Paste [card.yaml](examples/card.yaml) and replace every example with your own values. Match `live_source` and app sources exactly. Quote channel IDs to preserve leading zeros. Set each `station` to the channel name reported in the player's `media_title`.
 4. Merge only the fields you need from [optional.yaml](examples/optional.yaml). Replace existing keys such as `tv_power` instead of duplicating them. Check the dashboard in a browser before building the app.
 
@@ -33,7 +33,11 @@ The [example template](examples/schedule.jinja) accepts a JSON object with a `pr
 
 **Today’s figures.** Add an `energy_entity` (cumulative import energy) beside each device’s power `entity`, then set `tariff_entity` to an `input_number` in JPY per kWh. The tab requests the current day’s change from Recorder in Home Assistant’s time zone, using only the meters with valid data. It checks every five minutes while visible. Recorder can lag behind live watts. The estimated cost multiplies the measured kWh by the configured unit price. You can flag a partial first day with `partial_date` in `YYYY-MM-DD` format.
 
-When upgrading, copy all four modules together, then reload the dashboard and menu app. Older configurations without energy meters keep the live power view.
+**Power over the last 30 minutes.** Click the green chart to expand it. Hover at either size to check the time, total watts, each device’s contribution and the desk subtotal. The daily figures stay in view. Move the pointer away for the live reading. You can also focus the chart and use the arrow keys. Click again to collapse it.
+
+The chart reads the history of the power sensors already listed in `energy`. Home Assistant must record those sensors. Each reading applies until the next change. A missing reading leaves a gap in the trace. The live total still includes every device with a valid reading and shows how many reported. Inspecting the chart makes no additional requests.
+
+When upgrading, copy all modules together, then reload the dashboard and menu app. Older configurations without cumulative energy meters can still show the power chart.
 
 ## Build the Mac app
 
