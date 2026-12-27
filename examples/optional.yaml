@@ -9,8 +9,9 @@ purifier:
   humidity: sensor.example_humidity
   pm25: sensor.example_particles
   power: sensor.example_power
+tariff_entity: input_number.example_unit_price
 energy:
-  - {name: Computer, entity: sensor.example_computer_power, desk: true}
-  - {name: Display, entity: sensor.example_display_power, desk: true}
-  - {name: TV, entity: sensor.example_tv_power}
-  - {name: Purifier, entity: sensor.example_power}
+  - {name: Computer, entity: sensor.example_computer_power, energy_entity: sensor.example_computer_energy, desk: true}
+  - {name: Display, entity: sensor.example_display_power, energy_entity: sensor.example_display_energy, desk: true}
+  - {name: TV, entity: sensor.example_tv_power, energy_entity: sensor.example_tv_energy}
+  - {name: Purifier, entity: sensor.example_power, energy_entity: sensor.example_energy}

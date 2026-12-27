@@ -49,3 +49,67 @@ test('duplicate sensor IDs cannot inflate the total', () => {
   const card = Object.create(Remote.prototype);
   assert.throws(() => card.setConfig({ energy: [items[0], items[0]] }), /重复/);
 });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+function dailyCard(query) {
+  const card = Object.create(Remote.prototype);
+  Object.assign(card, {
+    isConnected: true, page: 'energy', dailyIds: ['sensor.energy'], energy: [{}],
+    config: { tariff_entity: 'input_number.tariff' },
+    _hass: {
+      connected: true, config: { time_zone: 'Asia/Tokyo' }, callWS: query,
+      states: { 'input_number.tariff': { state: '30' } },
+    },
+    dailyUsage: {}, dailyFee: {}, dailyNote: {},
+  });
+  return card;
+}
+function dailyResponse(start, value) {
+  return { response: { statistics: { 'sensor.energy': [{ start, change: value }] } } };
+}
+test('a late reply from yesterday cannot overwrite today or leak into a disconnected card', async (t) => {
+  let now = Date.parse('2026-01-01T23:59:58+09:00');
+  t.mock.method(Date, 'now', () => now);
+  const pending = [];
+  const card = dailyCard(({service_data}) => new Promise(resolve => {
+    pending.push(value => resolve(dailyResponse(service_data.start_time, value)));
+  }));
+  t.after(() => card.stopDaily());
+  card.updateDaily();
+  now += 3000;
+  card.updateDaily();
+  assert.equal(pending.length, 2);
+  pending[1](0.5);
+  await settle();
+  pending[0](6);
+  await settle();
+  assert.equal(card.dailyUsage.textContent, '0.500');
+  assert.equal(card.dailyFee.textContent, '¥ 15.00');
+  card._hass.states['input_number.tariff'].state = 'unavailable';
+  card.updateDaily();
+  assert.equal(card.dailyFee.textContent, '—');
+  assert.equal(card.dailyUsage.textContent, '0.500');
+  card._hass.connected = false;
+  card.updateDaily();
+  assert.equal(card.dailyUsage.textContent, '—');
+  assert.equal(card.dailyTimer, undefined);
+});
+test('cache expires at five minutes and inactive pages stop polling', async (t) => {
+  let now = Date.parse('2026-01-02T10:30:00+09:00');
+  t.mock.method(Date, 'now', () => now);
+  let calls = 0;
+  const card = dailyCard(async ({service_data}) => dailyResponse(service_data.start_time, ++calls));
+  t.after(() => card.stopDaily());
+  card.updateDaily();
+  await settle();
+  now += 299999;
+  card.updateDaily();
+  assert.equal(calls, 1);
+  now++;
+  card.updateDaily();
+  await settle();
+  assert.equal(card.dailyUsage.textContent, '2.000');
+  card.page = 'tv';
+  card.updateDaily();
+  assert.equal(card.dailyTimer, undefined);
+  assert.equal(calls, 2);
+});

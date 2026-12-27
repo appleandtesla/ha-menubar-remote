@@ -61,12 +61,13 @@
       outlet_entity: 'switch.demo',
       channels,
       apps: [{ name: '示例播放器', source: 'Demo' }],
+      tariff_entity: 'input_number.demo_price',
       energy: [
-        { name: '电脑', entity: 'sensor.demo_computer', desk: true },
-        { name: '显示器', entity: 'sensor.demo_display', desk: true },
-        { name: '电视', entity: 'sensor.demo_tv' },
-        { name: '净化器', entity: 'sensor.demo_watts' },
-        { name: '空调', entity: 'sensor.demo_ac' },
+        { name: '电脑', entity: 'sensor.demo_computer', energy_entity: 'sensor.total_computer', desk: true },
+        { name: '显示器', entity: 'sensor.demo_display', energy_entity: 'sensor.total_display', desk: true },
+        { name: '电视', entity: 'sensor.demo_tv', energy_entity: 'sensor.total_tv' },
+        { name: '净化器', entity: 'sensor.demo_watts', energy_entity: 'sensor.total_watts' },
+        { name: '空调', entity: 'sensor.demo_ac', energy_entity: 'sensor.total_ac' },
       ],
       purifier: {
         entity: 'fan.demo',
@@ -84,6 +85,7 @@
         media_title: '自然台',
         volume_level: 0.18,
       }),
+      'input_number.demo_price': device('30'),
       'switch.demo': device('on'),
       'fan.demo': device('on', {
         preset_modes: ['auto', 'manual'],
@@ -106,9 +108,16 @@
     const demo = {
       states,
       connected: true,
-      callWS: async ({ service_data: q }) => {
+      callWS: async ({ domain, service_data: q }) => {
+        if (domain === 'recorder') {
+          const readings = [0.45, 0.25, 0.7, 0.1, 2.5];
+          const statistics = Object.fromEntries(q.statistic_ids.map((id, i) => [
+            id, [{ start: q.start_time, change: readings[i] }],
+          ]));
+          return { response: { statistics } };
+        }
         const channelName = states[cfg.entity].attributes.media_title;
-        const programList = ['蓝色星球上的一天', '远方的海岸'].map((programName, index) => ({
+        const programList = ['海岸观察日记 · 跟着潮水，看看礁石间的小小世界', '森林里的四季 · 从第一场春雨到深秋的最后一片落叶'].map((programName, index) => ({
           programName,
           channelName,
           localStartTime: stamp(30 * index - 10),

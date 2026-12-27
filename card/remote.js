@@ -1,5 +1,6 @@
 import { powerAction } from './power.js';
 import './program.js';
+import { dailyPeriod, readDaily } from './daily.js';
 
 (() => {
   const KEY_ICONS = {
@@ -34,6 +35,7 @@ import './program.js';
         entity: entity(item.entity, 'sensor', true),
         name: String(item.name || item.entity),
         desk: item.desk === true,
+        energy_entity: entity(item.energy_entity, 'sensor'),
       }));
       if (new Set(this.energy.map((e) => e.entity)).size !== this.energy.length)
         throw Error('功率设备重复');
@@ -47,6 +49,11 @@ import './program.js';
       this.liveSource = config.live_source ?? 'Live TV';
       if (typeof this.liveSource !== 'string' || !this.liveSource.trim())
         throw new Error('直播来源配置无效');
+      entity(config.tariff_entity, 'input_number');
+      if (config.partial_date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(config.partial_date))
+        throw new Error('安装日期配置无效');
+      this.stopDaily();
+      this.dailyCache = undefined;
       this.config = { ...config };
       this.purifier = undefined;
       if (config.purifier !== undefined) {
@@ -134,7 +141,19 @@ import './program.js';
       return 8;
     }
     connectedCallback() {
+      this.dailyVisibility ||= () => { if (this.page === 'energy') this.updateDaily(); };
+      document.addEventListener?.('visibilitychange', this.dailyVisibility);
       this.update();
+    }
+    disconnectedCallback() {
+      document.removeEventListener?.('visibilitychange', this.dailyVisibility);
+      this.stopDaily();
+    }
+    stopDaily() {
+      clearTimeout(this.dailyTimer);
+      this.dailyTimer = undefined;
+      this.dailyRequest = (this.dailyRequest || 0) + 1;
+      this.dailyLoading = false;
     }
     el(tag, cls, text) {
       const e = document.createElement(tag);
@@ -163,7 +182,7 @@ import './program.js';
       const style = this.el('style');
       style.textContent = `
       :host{display:block;color:var(--primary-text-color,#242633);font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--accent:#5957cf;--surface:var(--card-background-color,#fffdf9);--soft:var(--secondary-background-color,#f0efec);--muted:var(--secondary-text-color,#737581)}
-      *{box-sizing:border-box} .shell{max-width:430px;min-height:530px;overflow-anchor:none;margin:auto;padding:14px 16px 10px;background:var(--surface);border-radius:25px}  .segments{display:flex;gap:3px;background:var(--soft);border-radius:13px;padding:4px}button{appearance:none;display:flex;align-items:center;justify-content:center;min-width:0;border:0;background:var(--soft);color:inherit;border-radius:12px;min-height:42px;font:inherit;font-weight:550;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}button:active:not(:disabled){background:color-mix(in srgb,var(--accent) 17%,var(--soft));filter:brightness(.96)}button:disabled{opacity:.35;cursor:default}.segments button{flex:1;min-height:32px;background:transparent;font-size:13px}.segments button[aria-selected=true]{background:var(--surface);box-shadow:0 2px 7px #00000012;color:var(--accent)} .status{font-size:11px;line-height:16px;height:22px;color:var(--muted);padding-top:4px;overflow-wrap:anywhere}.status.error{color:var(--error-color,#b94040)}home-program{display:block;margin:10px 0 8px;height:86px;overflow:hidden;overflow-anchor:none}.remote{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0 12px}.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.pad button{height:40px;min-height:40px;background:transparent}.pad button.center{background:var(--accent);color:white;border-radius:50%;font-size:12px}.pad{background:var(--soft);border-radius:24px;padding:6px}.volume{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.volume button{min-height:42px}.extras{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}.extras button:last-child{grid-column:span 2;min-height:41px}.mode button.selected:disabled,.speeds button.selected:disabled{opacity:1}.pad button{font-size:12px}.extras button{font-size:13px;min-height:41px}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:9px;grid-template-rows:repeat(3,39px)}.grid button{font-size:12px;min-height:39px;padding:5px;overflow-wrap:anywhere}.grid button.selected{color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}.metric{background:var(--soft);border-radius:16px;padding:13px}.metric small{display:block;color:var(--muted);font-size:11px;margin-bottom:6px}.metric strong{font-size:23px;font-weight:600}.metric span{font-size:11px;color:var(--muted);margin-left:4px}.subtitle{font-size:12px;color:var(--muted);margin:15px 0 8px}.purifier-state{font-size:15px;margin-top:16px;font-weight:600}.mode{display:grid;grid-template-columns:1fr 1fr;gap:8px}.speeds{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.mode button.selected,.speeds button.selected{background:var(--accent);color:#fff}.note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:12px}ha-icon{display:block;--mdc-icon-size:21px;width:21px;height:21px;line-height:21px;pointer-events:none} @media (prefers-color-scheme:dark){:host{--accent:#8480ec}}@media (hover:hover){button:hover:not(:disabled){filter:brightness(.95);box-shadow:inset 0 0 0 1px var(--accent)}}`;
+      *{box-sizing:border-box} .shell{max-width:430px;min-height:530px;overflow-anchor:none;margin:auto;padding:14px 16px 10px;background:var(--surface);border-radius:25px}  .segments{display:flex;gap:3px;background:var(--soft);border-radius:13px;padding:4px}button{appearance:none;display:flex;align-items:center;justify-content:center;min-width:0;border:0;background:var(--soft);color:inherit;border-radius:12px;min-height:42px;font:inherit;font-weight:550;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}button:active:not(:disabled){background:color-mix(in srgb,var(--accent) 17%,var(--soft));filter:brightness(.96)}button:disabled{opacity:.35;cursor:default}.segments button{flex:1;min-height:32px;background:transparent;font-size:13px}.segments button[aria-selected=true]{background:var(--surface);box-shadow:0 2px 7px #00000012;color:var(--accent)} .status{font-size:11px;line-height:16px;height:22px;color:var(--muted);padding-top:4px;overflow-wrap:anywhere}.status.error{color:var(--error-color,#b94040)}home-program{display:block;min-height:151px;margin:10px 2px 9px;overflow-anchor:none}.remote{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0 12px}.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.pad button{height:40px;min-height:40px;background:transparent}.pad button.center{background:var(--accent);color:white;border-radius:50%;font-size:12px}.pad{background:var(--soft);border-radius:24px;padding:6px}.volume{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.volume button{min-height:42px}.extras{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}.extras button:last-child{grid-column:span 2;min-height:41px}.mode button.selected:disabled,.speeds button.selected:disabled{opacity:1}.pad button{font-size:12px}.extras button{font-size:13px;min-height:41px}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:9px;grid-template-rows:repeat(3,39px)}.grid button{font-size:12px;min-height:39px;padding:5px;overflow-wrap:anywhere}.grid button.selected{color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}.metric{background:var(--soft);border-radius:16px;padding:13px}.metric small{display:block;color:var(--muted);font-size:11px;margin-bottom:6px}.metric strong{font-size:23px;font-weight:600}.metric span{font-size:11px;color:var(--muted);margin-left:4px}.subtitle{font-size:12px;color:var(--muted);margin:15px 0 8px}.purifier-state{font-size:15px;margin-top:16px;font-weight:600}.mode{display:grid;grid-template-columns:1fr 1fr;gap:8px}.speeds{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.mode button.selected,.speeds button.selected{background:var(--accent);color:#fff}.note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:12px}ha-icon{display:block;--mdc-icon-size:21px;width:21px;height:21px;line-height:21px;pointer-events:none} @media (prefers-color-scheme:dark){:host{--accent:#8480ec}}@media (hover:hover){button:hover:not(:disabled){filter:brightness(.95);box-shadow:inset 0 0 0 1px var(--accent)}}`;
       style.textContent += `
       .toolbar{display:flex;gap:7px;align-items:center}
       .toolbar .segments{flex:1;min-width:0}
@@ -194,8 +213,8 @@ import './program.js';
       .segments button[aria-selected=true]{color:inherit;font-weight:600;box-shadow:0 1px 4px #0002}
       button.power{background:var(--soft);border-radius:20px;padding:0 13px;min-height:36px;font-weight:550}
       button.power.lit ha-icon{color:var(--blue)}
-      home-program{height:99px;margin:11px 2px 7px}
-      .remote{margin:6px 0 12px}
+      home-program{min-height:151px;margin:10px 2px 9px}
+      .remote{margin:6px 0 8px}
       .pad{border-radius:28px}
       .pad button.center{font-weight:600;border-radius:20px}
       .grid button{font-weight:500;border-radius:12px;font-size:12px}
@@ -216,6 +235,17 @@ import './program.js';
       .bar{margin-top:8px;background:var(--line);height:6px;overflow:hidden;border-radius:6px}
       .bar i{display:block;background:var(--blue);height:100%;border-radius:6px}
       .desk{border-top:1px solid var(--line);padding:14px 4px;font-size:13px}
+      `;
+      style.textContent += `
+      .total{padding:12px 15px;margin:12px 0}.total strong{font-size:29px;line-height:38px}
+      .meter{margin:0 4px 12px}.bar{margin-top:6px}.desk{padding:10px 4px}
+      .daily{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 8px}
+      .daily>div{padding:10px 12px;background:var(--soft);border-radius:14px}
+      .daily strong{display:block;font-size:21px;line-height:29px;font-variant-numeric:tabular-nums}
+      .daily-note{font-size:11px;line-height:16px;color:var(--muted);margin:0 3px 16px}
+      .daily strong{margin-top:3px}.daily>div{min-width:0}.daily>div:last-child strong{color:var(--blue)}
+      .meter-line{gap:5px;flex-wrap:wrap}.daily strong{overflow-wrap:anywhere}
+      @media(max-width:310px){.daily{grid-template-columns:1fr}}
       `;
       const shell = this.el('div', 'shell');
       const nav = this.el('div', 'segments');
@@ -269,6 +299,7 @@ import './program.js';
       this.renderPage();
     }
     renderPage() {
+      this.stopDaily();
       if (!this.body) return;
       for (const { button } of this.powerButtons) button.hidden = this.page !== 'tv';
       this.more.hidden = this.page !== 'tv' || !this.config.outlet_entity;
@@ -352,6 +383,19 @@ import './program.js';
         this.desk = this.el('div', 'desk');
         summary.append(this.el('div', 'caption', '已监测设备 · 实时功率'), this.watts, this.report);
         this.body.append(summary);
+        this.dailyIds = [...new Set(this.energy.map((item) => item.energy_entity).filter(Boolean))];
+        this.dailyUsage = undefined;
+        if (this.dailyIds.length) {
+          const daily = this.el('div', 'daily');
+          const usage = this.el('div'), fee = this.el('div');
+          this.dailyUsage = this.el('strong', '', '—');
+          this.dailyFee = this.el('strong', '', '—');
+          usage.append(this.el('div', 'caption', '今日用电量 · kWh'), this.dailyUsage);
+          fee.append(this.el('div', 'caption', '今日预估电费'), this.dailyFee);
+          daily.append(usage, fee);
+          this.dailyNote = this.el('div', 'daily-note');
+          this.body.append(daily, this.dailyNote);
+        }
         this.meters = this.energy.map((item) => {
           const line = this.el('div', 'meter');
           const label = this.el('div', 'meter-line');
@@ -448,6 +492,74 @@ import './program.js';
         }
       });
       this.desk.textContent = '电脑桌合计　' + (missing ? '读数不完整' : desk.toFixed(1) + ' W');
+    }
+    updateDaily() {
+      if (!this.dailyUsage || !this._hass) return;
+      const active = this.page === 'energy' && this.isConnected &&
+        this._hass.connected !== false && this._hass.connection?.connected !== false &&
+        (typeof document === 'undefined' || document.visibilityState !== 'hidden');
+      if (!active) {
+        this.stopDaily();
+        this.dailyUsage.textContent = this.dailyFee.textContent = '—';
+        this.dailyNote.textContent = '今日读数暂不可用';
+        return;
+      }
+      const now = Date.now();
+      const zone = this._hass.config?.time_zone;
+      if (this.dailyZone !== zone || !this.period || now < this.period.start || now >= this.period.end) {
+        this.period = dailyPeriod(now, zone);
+        this.dailyZone = zone;
+      }
+      const period = this.period;
+      const ids = this.dailyIds;
+      const key = period.start + '|' + ids.join('|');
+      if (this.dailyKey !== key) {
+        this.stopDaily();
+        this.dailyKey = key;
+        this.dailyCache = undefined;
+      }
+      const cache = this.dailyCache;
+      const value = cache?.kwh;
+      this.dailyUsage.textContent = Number.isFinite(value) ? value.toFixed(3) : '—';
+      const tariffState = this._hass.states[this.config.tariff_entity]?.state;
+      const tariff = tariffState?.trim() ? Number(tariffState) : NaN;
+      this.dailyFee.textContent = Number.isFinite(value) && Number.isFinite(tariff) && tariff > 0
+        ? '¥ ' + (value * tariff).toFixed(2) : '—';
+      const notes = [];
+      if (cache?.error) notes.push('用电统计读取失败，稍后重试');
+      else if (!cache) notes.push('正在读取今日用电量…');
+      else if (!cache.count) notes.push('今日暂无用电统计');
+      else if (cache.count < this.energy.length) notes.push('仅含 ' + cache.count + '/' + this.energy.length + ' 台有记录的设备');
+      else if (this.config.partial_date === period.day) notes.push('首日仅计接入后用电');
+      else notes.push('仅计已监测设备');
+      if (Number.isFinite(tariff) && tariff > 0) notes.push(tariff.toFixed(2) + ' 日元/度');
+      else notes.push('暂无电价');
+      this.dailyNote.textContent = notes.join(' · ');
+      const wait = cache ? Math.max(0, cache.at + (cache.error ? 60000 : 300000) - now) : 0;
+      if (this.dailyLoading) return;
+      clearTimeout(this.dailyTimer);
+      if (wait > 0) {
+        this.dailyTimer = setTimeout(() => this.updateDaily(), Math.min(wait, period.end - now));
+        return;
+      }
+      const request = this.dailyRequest = (this.dailyRequest || 0) + 1;
+      this.dailyLoading = true;
+      this.dailyTimer = setTimeout(() => {
+        if (request !== this.dailyRequest) return;
+        this.stopDaily();
+        this.dailyCache = { kwh: null, count: 0, error: true, at: Date.now() };
+        this.updateDaily();
+      }, Math.min(15000, period.end - now));
+      readDaily(this._hass, ids, period, now).then(result => {
+        if (request !== this.dailyRequest) return;
+        this.dailyCache = { ...result, at: Date.now() };
+      }).catch(() => {
+        if (request === this.dailyRequest) this.dailyCache = { kwh: null, count: 0, error: true, at: Date.now() };
+      }).finally(() => {
+        if (request !== this.dailyRequest) return;
+        this.dailyLoading = false;
+        this.updateDaily();
+      });
     }
     moreOptions() {
       if (this.page !== 'tv' || this.pending || this.shadowRoot.querySelector('dialog')) return;
@@ -558,6 +670,7 @@ import './program.js';
       if (this.page === 'energy') {
         this.feedback.textContent = '';
         this.updateMeters();
+        this.updateDaily();
         return;
       }
       if (this.program) this.program.hass = this._hass;

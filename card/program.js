@@ -138,7 +138,6 @@
        .track i{display:block;height:100%;background:var(--accent)}
        a{color:var(--primary-color,#5b62d4)}
        :host(:not([standalone])) .row{line-height:19px;margin-top:3px}
-       :host(:not([standalone])) .now .show{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere;font-size:14px}
        .now .tag{color:var(--accent);font-weight:650}
        .now .show{cursor:help}
        .top b{font-weight:650}
@@ -149,9 +148,14 @@
       progress::-webkit-progress-value{background:var(--accent);border-radius:9px}
       progress::-moz-progress-bar{background:var(--accent);border-radius:9px}
       :host(:not([standalone])){--accent:var(--blue,#007aff)}
-      :host(:not([standalone])) .top b{font-weight:530;font-size:12px;color:var(--secondary-text-color,#676971)}
-      :host(:not([standalone])) .row.now .show{white-space:nowrap;display:block;font:600 16px/23px -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.18px;overflow:hidden;text-overflow:ellipsis}
-      :host(:not([standalone])) .row.next,:host(:not([standalone])) .row.detail{margin-top:5px;font-size:12px}
+      :host(:not([standalone])) .top b{font-weight:530;font-size:12px;color:var(--secondary-text-color,#676971);white-space:normal;overflow:visible;overflow-wrap:anywhere}
+      :host(:not([standalone])) .show{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;cursor:default}
+      :host(:not([standalone])) .row.now{margin-top:4px}
+      :host(:not([standalone])) .row.now .show{display:block;min-height:40px;font:600 14px/20px -apple-system,BlinkMacSystemFont,sans-serif}
+      :host(:not([standalone])) .row.detail{margin-top:5px;font-size:12px}
+      :host(:not([standalone])) .row.next{display:block;margin-top:8px}
+      :host(:not([standalone])) .row.next .tag{display:block;line-height:17px}
+      :host(:not([standalone])) .row.next .show{display:block;min-height:36px;margin-top:3px;font-size:13px;line-height:18px}
       :host(:not([standalone])) .tag{color:var(--accent)}
       </style>
       <div class="top"><b></b><span></span></div><div id="program"></div>`;
@@ -302,7 +306,7 @@
         const name = document.createElement('span');
         name.className = 'show';
         name.textContent = clean(text).normalize('NFKC');
-        name.title = text;
+        if (!compact) name.title = text;
         row.append(name);
         lines.append(row);
       };
@@ -367,7 +371,7 @@
                 '　' +
                 (date(p.start) !== date(now) ? date(p.start) + ' ' : '') +
                 when(p.start) +
-                (compact ? '' : '–' + when(p.end)),
+                '–' + when(p.end),
               p.title,
             );
           }

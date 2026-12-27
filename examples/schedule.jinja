@@ -1,0 +1,13 @@
+{%- set stamp = now().strftime('%Y%m%d%H%M%S') -%}
+{%- set rows = value_json.get('programs', []) if value_json is mapping else [] -%}
+{%- set ns = namespace(text='', full=false) -%}
+{%- for p in (rows | selectattr('programEnd','defined') | selectattr('programEnd','gt',stamp|int) | sort(attribute='programStart') | list)[:4] -%}
+  {%- set item = p.programStart ~ p.programEnd ~ (p.title | default('') | replace('|','｜') | trim) -%}
+  {%- set candidate = ns.text ~ ('|' if ns.text else '') ~ item -%}
+  {%- if not ns.full and candidate | length <= 255 -%}
+    {%- set ns.text = candidate -%}
+  {%- else -%}
+    {%- set ns.full = true -%}
+  {%- endif -%}
+{%- endfor -%}
+{{- ns.text or 'unknown' -}}
